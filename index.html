@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0f1720">
 <title>AquaBed 리모컨</title>
@@ -39,7 +39,13 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
 .b{height:96px;border-radius:22px;font-size:30px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-direction:column;transition:transform .08s,filter .08s}
 .b span{font-size:12px;font-weight:400;opacity:.8;margin-top:2px}
 .b:active:not(:disabled){transform:scale(.95);filter:brightness(1.15)}
-.go{background:#16a085}.st{background:#c0392b}
+.go{background:#16a085}.st{background:#d35400}
+button{touch-action:manipulation}
+.es{grid-column:1/3;height:84px;background:#b3141b;border:4px solid #f5c400;font-size:28px;margin-top:2px}
+.es:disabled{border-color:#3a4756}
+.b.armed{animation:arm .6s ease-out;box-shadow:0 0 0 4px #fff inset}
+@keyframes arm{0%{filter:brightness(1.5)}100%{filter:brightness(1)}}
+.hint{font-size:13px;color:var(--muted);text-align:center;margin-top:8px}
 .b:disabled{background:#26313d;color:#5d6a78;cursor:default}
 .connbtn{height:80px;border-radius:22px;background:#2b6cb0;font-size:24px;font-weight:700;width:100%}
 .connbtn:disabled{opacity:.6}
@@ -82,14 +88,16 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
     <div class="btns">
       <button class="b go" id="btnStart" disabled>동작<span>START</span></button>
       <button class="b st" id="btnStop" disabled>정지<span>STOP</span></button>
+      <button class="b es" id="btnEstop" disabled>긴급정지<span>EMERGENCY STOP</span></button>
     </div>
+    <div class="hint" id="hint">버튼은 빠르게 두 번 눌러야 동작합니다</div>
   </section>
 
   <div class="spacer hidden" id="spOff"></div>
   <button class="connbtn" id="btnConn">장비 연결</button>
   <div class="msg" id="msg"></div>
   <pre id="dbg" class="hidden" style="font-size:11px;color:#8a97a6;white-space:pre-wrap;margin-top:8px;max-height:160px;overflow:auto"></pre>
-  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v6.1</div>
+  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v7</div>
 </div>
 
 <div id="askDisc" class="modal hidden"><div class="sheet"><h3>연결을 끊을까요?</h3><p>장비 운전은 그대로 계속됩니다.<br>다시 쓰려면 [장비 연결]을 눌러야 합니다.</p><div class="row"><button class="cancel" id="discNo">취소</button><button class="danger" id="discYes">끊기</button></div></div></div>
@@ -114,7 +122,7 @@ const ERR = {
   'estop':'긴급정지 상태라 할 수 없습니다.', 'alarm':'경보 상태라 할 수 없습니다. 장비 화면에서 해제하세요.',
   'running':'이미 동작 중입니다.', 'not-running':'동작 중이 아닙니다.', 'homing':'초기화 중입니다. 잠시 기다려 주세요.',
   'settings-open':'장비에서 설정 화면이 열려 있습니다.', 'manual-test':'장비가 수동 시험 중입니다.',
-  'not-allowed':'허용되지 않은 명령입니다.', 'busy':'장비가 바쁩니다. 다시 눌러 주세요.'
+  'not-allowed':'허용되지 않은 명령입니다. (장비 프로그램 업데이트가 필요할 수 있습니다)', 'busy':'장비가 바쁩니다. 다시 눌러 주세요.'
 };
 
 const $ = id => document.getElementById(id);
@@ -131,7 +139,7 @@ function showConnected(on) {
   $('btnConn').classList.toggle('hidden', on);
   $('btnDisc').classList.toggle('hidden', !on);
   $('dev').textContent = on && dev ? (dev.name || '') : '';
-  if (!on) { $('btnStart').disabled = $('btnStop').disabled = true; }
+  if (!on) { $('btnStart').disabled = $('btnStop').disabled = $('btnEstop').disabled = true; }
 }
 
 function render(s) {
@@ -152,6 +160,7 @@ function render(s) {
   if (u) $('uiBand').innerHTML = '⚙ ' + u[0] + '<small>' + u[1] + '</small>';
   $('btnStart').disabled = !d.start || !!u;
   $('btnStop').disabled = !d.stop || !!u;
+  $('btnEstop').disabled = s.state === 'estop';
 }
 
 function onLine(line) {
@@ -296,7 +305,7 @@ async function attach(d) {
     if (hm && hm !== tx) { try { await listen(hm); } catch (e) { dbg('HM-10 알림 실패 ' + errText(e)); } }
     showConnected(true); msg('');
     // 아직 상태를 못 받았을 때도 버튼은 쓸 수 있게 (가능 여부는 장비가 판단)
-    $('btnStart').disabled = $('btnStop').disabled = false;
+    $('btnStart').disabled = $('btnStop').disabled = $('btnEstop').disabled = false;
     await send('?');
     clearInterval(pollT); pollT = setInterval(() => { if (Date.now() - lastRx > 4000) send('?'); }, 2000);
     clearInterval(ageT); ageT = setInterval(age, 1000);
@@ -321,20 +330,14 @@ async function reconnect(why) {
   if (!ok && !userClosed) { showConnected(false); msg('자동으로 다시 붙지 못했습니다. [장비 연결]을 눌러 주세요.', true); }
 }
 // 앱으로 돌아오면: 연결이 살아 있으면 상태를 바로 물어보고, 1.5초 안에 답이 없으면 다시 연결
-let lastResume = 0;
-function onResume() {
+document.addEventListener('visibilitychange', () => {
   if (document.hidden || !dev || userClosed) return;
-  if (Date.now() - lastResume < 1000) return; lastResume = Date.now();
   const connected = !!(dev.gatt && dev.gatt.connected) && !!rx;
   if (!connected) { reconnect('복귀-끊김'); return; }
   const before = lastRx;
   send('?');
   setTimeout(() => { if (lastRx === before && !document.hidden) reconnect('복귀-무응답'); }, 1500);
-}
-// iOS 앱 안 브라우저는 신호가 제각각이라 셋 다 받음
-document.addEventListener('visibilitychange', onResume);
-window.addEventListener('focus', onResume);
-window.addEventListener('pageshow', onResume);
+});
 
 function age() {
   if (!lastRx || $('msg').classList.contains('err')) return;
@@ -357,8 +360,27 @@ $('btnConn').onclick = connect;
 $('btnDisc').onclick = () => $('askDisc').classList.remove('hidden');
 $('discNo').onclick = () => $('askDisc').classList.add('hidden');
 $('discYes').onclick = () => { $('askDisc').classList.add('hidden'); userClosed = true; try { dev && dev.gatt.disconnect(); } catch (_) {} clearInterval(pollT); clearInterval(ageT); rx = null; showConnected(false); msg('연결을 끊었습니다. 장비 운전은 그대로 계속됩니다.'); };
-$('btnStart').onclick = () => { msg(''); send('F'); };
-$('btnStop').onclick = () => { msg(''); send('S'); };
+// 더블터치: 첫 번째 터치는 준비(테두리 표시), 0.6초 안에 한 번 더 누르면 보냄
+function dbl(id, cmd, name) {
+  let t = 0, tm = null;
+  $(id).addEventListener('click', () => {
+    const el = $(id), now = Date.now();
+    if (el.disabled) return;
+    if (now - t < 600) {
+      t = 0; clearTimeout(tm); el.classList.remove('armed');
+      msg(''); $('hint').textContent = name + ' 명령을 보냈습니다';
+      if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {}
+      send(cmd);
+    } else {
+      t = now; el.classList.remove('armed'); void el.offsetWidth; el.classList.add('armed');
+      $('hint').textContent = name + ': 한 번 더 누르세요';
+      clearTimeout(tm); tm = setTimeout(() => { el.classList.remove('armed'); $('hint').textContent = '버튼은 빠르게 두 번 눌러야 동작합니다'; }, 600);
+    }
+  });
+}
+dbl('btnStart', 'F', '동작');
+dbl('btnStop', 'S', '정지');
+dbl('btnEstop', 'E', '긴급정지');
 
 // 화면 확인용: 주소 끝에 ?demo=run 처럼 붙이면 장비 없이 그 상태를 보여 줌
 const demo = new URLSearchParams(location.search).get('demo');
