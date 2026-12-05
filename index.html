@@ -173,23 +173,32 @@ async function connect() {
     return;
   }
   $('btnConn').disabled = true; msg('장비를 찾는 중…');
+  let step = '장비 선택';
   try {
     dev = await navigator.bluetooth.requestDevice({
       filters: [{namePrefix: 'AquaBed'}, {services: [NUS]}],
       optionalServices: [NUS, HM]
     });
+    dev.removeEventListener('gattserverdisconnected', onDisconnected);
     dev.addEventListener('gattserverdisconnected', onDisconnected);
     msg('연결 중… (처음이면 장비 화면의 6자리 번호를 입력하세요)');
-    const gatt = await dev.gatt.connect();
+    step = '연결';
+    let gatt = null, lastErr = null;
+    for (let i = 0; i < 3 && !gatt; i++) {          // iOS는 첫 연결이 자주 실패해서 3번까지 시도
+      try { gatt = await dev.gatt.connect(); } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 800)); }
+    }
+    if (!gatt) throw lastErr;
+    step = '서비스 찾기';
     let tx;
     try {
       const svc = await gatt.getPrimaryService(NUS);
       rx = await svc.getCharacteristic(NUS_RX); tx = await svc.getCharacteristic(NUS_TX);
-    } catch (_) {
+    } catch (e1) {
       const svc = await gatt.getPrimaryService(HM);
       rx = tx = await svc.getCharacteristic(HM_CH);
     }
     rxNoResp = !!(rx.properties && rx.properties.writeWithoutResponse && !rx.properties.write);
+    step = '알림 켜기';
     tx.addEventListener('characteristicvaluechanged', onNotify);
     await tx.startNotifications();
     showConnected(true); msg('');
@@ -197,8 +206,8 @@ async function connect() {
     clearInterval(pollT); pollT = setInterval(() => { if (Date.now() - lastRx > 4000) send('?'); }, 2000);
     clearInterval(ageT); ageT = setInterval(age, 1000);
   } catch (e) {
-    if (e && e.name === 'NotFoundError') msg('');
-    else msg('연결하지 못했습니다. 장비 가까이에서 다시 시도하세요.', true);
+    if (e && e.name === 'NotFoundError' && step === '장비 선택') msg('');
+    else msg('연결하지 못했습니다 [' + step + ': ' + ((e && (e.name + ' ' + (e.message || ''))) || e) + ']. 다른 기기(PC, BLE Controller 앱)가 붙어 있지 않은지 확인하고 다시 누르세요.', true);
     try { dev && dev.gatt.connected && dev.gatt.disconnect(); } catch (_) {}
     showConnected(false);
   } finally { $('btnConn').disabled = false; }
