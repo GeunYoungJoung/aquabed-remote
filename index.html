@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0f1720">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0">
 <title>AquaBed 리모컨</title>
 <style>
 :root{--bg:#0f1720;--card:#18222e;--muted:#8a97a6;--fg:#e8eef4}
@@ -46,6 +48,17 @@ button{touch-action:manipulation}
 .b.armed{animation:arm .6s ease-out;box-shadow:0 0 0 4px #fff inset}
 @keyframes arm{0%{filter:brightness(1.5)}100%{filter:brightness(1)}}
 .hint{font-size:13px;color:var(--muted);text-align:center;margin-top:8px}
+/* 키가 작은 화면(Bluefy 주소창·메뉴 포함 iPhone 등)에서도 긴급정지까지 한 화면에 */
+@media (max-height:720px){
+ .app{padding-top:calc(env(safe-area-inset-top) + 10px);padding-bottom:calc(env(safe-area-inset-bottom) + 8px)}
+ .dev{margin:2px 0 8px}
+ .state{padding:10px;margin-bottom:8px;border-radius:18px}.state .big{font-size:30px;margin-top:0}
+ .grid{gap:8px}.card{padding:10px 14px;border-radius:14px}.v{font-size:26px;margin-top:0}
+ .card.full .v{font-size:18px}.uiband{padding:6px 12px;margin-bottom:8px;font-size:14px}
+ .btns{gap:8px}.b{height:70px;font-size:24px;border-radius:18px}.es{height:62px;font-size:22px}
+ .spacer{min-height:8px}.hint{margin-top:4px}.msg{margin-top:4px}
+}
+@media (max-height:560px){ .state .lbl{display:none} .b{height:60px} .es{height:56px} }
 .b:disabled{background:#26313d;color:#5d6a78;cursor:default}
 .connbtn{height:80px;border-radius:22px;background:#2b6cb0;font-size:24px;font-weight:700;width:100%}
 .connbtn:disabled{opacity:.6}
@@ -97,7 +110,7 @@ button{touch-action:manipulation}
   <button class="connbtn" id="btnConn">장비 연결</button>
   <div class="msg" id="msg"></div>
   <pre id="dbg" class="hidden" style="font-size:11px;color:#8a97a6;white-space:pre-wrap;margin-top:8px;max-height:160px;overflow:auto"></pre>
-  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v7</div>
+  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v7.1</div>
 </div>
 
 <div id="askDisc" class="modal hidden"><div class="sheet"><h3>연결을 끊을까요?</h3><p>장비 운전은 그대로 계속됩니다.<br>다시 쓰려면 [장비 연결]을 눌러야 합니다.</p><div class="row"><button class="cancel" id="discNo">취소</button><button class="danger" id="discYes">끊기</button></div></div></div>
