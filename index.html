@@ -89,7 +89,7 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
   <button class="connbtn" id="btnConn">장비 연결</button>
   <div class="msg" id="msg"></div>
   <pre id="dbg" class="hidden" style="font-size:11px;color:#8a97a6;white-space:pre-wrap;margin-top:8px;max-height:160px;overflow:auto"></pre>
-  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v6</div>
+  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v6.1</div>
 </div>
 
 <div id="askDisc" class="modal hidden"><div class="sheet"><h3>연결을 끊을까요?</h3><p>장비 운전은 그대로 계속됩니다.<br>다시 쓰려면 [장비 연결]을 눌러야 합니다.</p><div class="row"><button class="cancel" id="discNo">취소</button><button class="danger" id="discYes">끊기</button></div></div></div>
@@ -321,14 +321,20 @@ async function reconnect(why) {
   if (!ok && !userClosed) { showConnected(false); msg('자동으로 다시 붙지 못했습니다. [장비 연결]을 눌러 주세요.', true); }
 }
 // 앱으로 돌아오면: 연결이 살아 있으면 상태를 바로 물어보고, 1.5초 안에 답이 없으면 다시 연결
-document.addEventListener('visibilitychange', () => {
+let lastResume = 0;
+function onResume() {
   if (document.hidden || !dev || userClosed) return;
+  if (Date.now() - lastResume < 1000) return; lastResume = Date.now();
   const connected = !!(dev.gatt && dev.gatt.connected) && !!rx;
   if (!connected) { reconnect('복귀-끊김'); return; }
   const before = lastRx;
   send('?');
   setTimeout(() => { if (lastRx === before && !document.hidden) reconnect('복귀-무응답'); }, 1500);
-});
+}
+// iOS 앱 안 브라우저는 신호가 제각각이라 셋 다 받음
+document.addEventListener('visibilitychange', onResume);
+window.addEventListener('focus', onResume);
+window.addEventListener('pageshow', onResume);
 
 function age() {
   if (!lastRx || $('msg').classList.contains('err')) return;
