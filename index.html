@@ -47,11 +47,21 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
 .msg.err{color:#ff9a9a}
 .link{background:none;color:var(--muted);font-size:13px;text-decoration:underline;margin-top:6px}
 .hidden{display:none!important}
+.hdr-r{display:flex;align-items:center;gap:8px}
+.discbtn{background:#26313d;color:#c9d3dd;font-size:13px;padding:6px 11px;border-radius:20px}
+.uiband{border-radius:14px;padding:10px 14px;margin-bottom:12px;font-size:16px;font-weight:700;display:flex;flex-direction:column;gap:2px;background:#3d3414;color:#ffd77a}
+.uiband small{font-weight:400;font-size:13px;color:#d8c48a}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:24px;z-index:9}
+.sheet{background:#1b2633;border-radius:22px;padding:22px;width:100%;max-width:360px;text-align:center}
+.sheet h3{font-size:20px;margin-bottom:8px}.sheet p{font-size:14px;color:var(--muted);line-height:1.6;margin-bottom:18px}
+.sheet .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sheet button{height:54px;border-radius:14px;font-size:17px;font-weight:700}
+.cancel{background:#2b3846}.danger{background:#c0392b}
 </style>
 </head>
 <body>
 <div class="app">
-  <div class="top"><div class="brand">AquaBed</div><div id="conn" class="conn off"><i></i><span id="connTxt">연결 안 됨</span></div></div>
+  <div class="top"><div class="brand">AquaBed</div><div class="hdr-r"><button class="discbtn hidden" id="btnDisc">연결 끊기</button><div id="conn" class="conn off"><i></i><span id="connTxt">연결 안 됨</span></div></div></div>
   <div class="dev" id="dev"></div>
 
   <!-- 연결 전 -->
@@ -61,6 +71,7 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
 
   <!-- 연결됨 -->
   <section id="viewOn" class="hidden" style="display:flex;flex-direction:column;flex:1">
+    <div id="uiBand" class="uiband hidden"></div>
     <div id="stateBox" class="state"><div class="lbl">현재 상태</div><div class="big" id="stateTxt">-</div></div>
     <div class="grid">
       <div class="card"><div class="k" id="timeLbl">남은 시간</div><div class="v" id="timeTxt">--:--</div></div>
@@ -77,11 +88,11 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
   <div class="spacer hidden" id="spOff"></div>
   <button class="connbtn" id="btnConn">장비 연결</button>
   <div class="msg" id="msg"></div>
-  <button class="link hidden" id="btnDisc">연결 끊기</button>
   <pre id="dbg" class="hidden" style="font-size:11px;color:#8a97a6;white-space:pre-wrap;margin-top:8px;max-height:160px;overflow:auto"></pre>
-  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v4</div>
+  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v5</div>
 </div>
 
+<div id="askDisc" class="modal hidden"><div class="sheet"><h3>연결을 끊을까요?</h3><p>장비 운전은 그대로 계속됩니다.<br>다시 쓰려면 [장비 연결]을 눌러야 합니다.</p><div class="row"><button class="cancel" id="discNo">취소</button><button class="danger" id="discYes">끊기</button></div></div></div>
 <script>
 'use strict';
 // 보드 쪽: hmi/src/bleserver.cpp (Nordic UART + HM-10). 명령은 동작(F)/정지(S)/상태(?) 세 가지만 씀.
@@ -134,8 +145,13 @@ function render(s) {
   const a = s.alarm && s.alarm !== '-' ? s.alarm : '';
   $('alarmTxt').textContent = a ? (a + (ALARM[a] ? ' ' + ALARM[a] : '')) : '없음';
   $('alarmTxt').className = 'v ' + (a ? 'bad' : 'ok');
-  $('btnStart').disabled = !d.start;
-  $('btnStop').disabled = !d.stop;
+  const UI = {settings:['설정 모드','장비에서 설정 화면이 열려 있어 휴대폰 동작/정지는 쉬어 갑니다.'],
+              manual:['수동 시험 모드','장비가 수동 시험 중이라 휴대폰 동작/정지는 쉬어 갑니다.']};
+  const u = UI[s.ui];
+  $('uiBand').classList.toggle('hidden', !u);
+  if (u) $('uiBand').innerHTML = '⚙ ' + u[0] + '<small>' + u[1] + '</small>';
+  $('btnStart').disabled = !d.start || !!u;
+  $('btnStop').disabled = !d.stop || !!u;
 }
 
 function onLine(line) {
@@ -291,7 +307,9 @@ function onDisconnected() {
 }
 
 $('btnConn').onclick = connect;
-$('btnDisc').onclick = () => { try { dev && dev.gatt.disconnect(); } catch (_) {} };
+$('btnDisc').onclick = () => $('askDisc').classList.remove('hidden');
+$('discNo').onclick = () => $('askDisc').classList.add('hidden');
+$('discYes').onclick = () => { $('askDisc').classList.add('hidden'); try { dev && dev.gatt.disconnect(); } catch (_) {} };
 $('btnStart').onclick = () => { msg(''); send('F'); };
 $('btnStop').onclick = () => { msg(''); send('S'); };
 
@@ -302,7 +320,8 @@ if (demo) {
   showConnected(true);
   const D = {idle:'ST state=idle left=20:00 temp=35.2 alarm=-', run:'ST state=run left=12:34 temp=36.4 alarm=-',
     pause:'ST state=pause left=08:10 temp=36.1 alarm=-', homing:'ST state=homing left=00:00 temp=36.0 alarm=-',
-    alarm:'ST state=alarm left=05:02 temp=41.3 alarm=E03', estop:'ST state=estop left=05:02 temp=36.0 alarm=-'};
+    alarm:'ST state=alarm left=05:02 temp=41.3 alarm=E03',
+    settings:'ST state=idle left=20:00 temp=35.2 alarm=- ui=settings', manual:'ST state=idle left=20:00 temp=35.2 alarm=- ui=manual', estop:'ST state=estop left=05:02 temp=36.0 alarm=-'};
   onLine(D[demo] || D.idle);
 }
 </script>
