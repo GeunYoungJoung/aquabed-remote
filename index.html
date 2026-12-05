@@ -86,7 +86,7 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
 const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // 휴대폰 → 장비 (write)
 const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // 장비 → 휴대폰 (notify)
-const HM = 0xffe0, HM_CH = 0xffe1;
+const HM = '0000ffe0-0000-1000-8000-00805f9b34fb', HM_CH = '0000ffe1-0000-1000-8000-00805f9b34fb';
 
 const STATE = {
   idle:   {t:'대기',      cls:'',        start:true,  stop:false},
@@ -167,6 +167,29 @@ async function send(cmd) {
   } catch (e) { msg('보내지 못했습니다. 다시 눌러 주세요.', true); }
 }
 
+// 브라우저마다 지원하는 조건이 달라서(Bluefy 등) 단순한 조건부터 차례로 시도
+async function pickDevice() {
+  const tries = [
+    {filters: [{namePrefix: 'AquaBed'}], optionalServices: [NUS, HM]},
+    {filters: [{name: 'AquaBed-661F'}], optionalServices: [NUS, HM]},
+    {acceptAllDevices: true, optionalServices: [NUS, HM]},
+  ];
+  let last = null;
+  for (const opt of tries) {
+    try { return await navigator.bluetooth.requestDevice(opt); }
+    catch (e) {
+      if (e && e.name === 'NotFoundError' && /cancel/i.test(e.message || '')) throw e;   // 사용자가 취소
+      last = e;
+    }
+  }
+  throw last;
+}
+function errText(e) {
+  if (!e) return '알 수 없음';
+  if (typeof e === 'string') return e;
+  return [e.name, e.message, e.code].filter(Boolean).join(' ') || String(e) || JSON.stringify(e);
+}
+
 async function connect() {
   if (!navigator.bluetooth) {
     msg('이 브라우저는 블루투스를 지원하지 않습니다. iPhone은 Bluefy 앱, 안드로이드는 Chrome에서 여세요.', true);
@@ -175,10 +198,7 @@ async function connect() {
   $('btnConn').disabled = true; msg('장비를 찾는 중…');
   let step = '장비 선택';
   try {
-    dev = await navigator.bluetooth.requestDevice({
-      filters: [{namePrefix: 'AquaBed'}, {services: [NUS]}],
-      optionalServices: [NUS, HM]
-    });
+    dev = await pickDevice();
     dev.removeEventListener('gattserverdisconnected', onDisconnected);
     dev.addEventListener('gattserverdisconnected', onDisconnected);
     msg('연결 중… (처음이면 장비 화면의 6자리 번호를 입력하세요)');
@@ -206,8 +226,8 @@ async function connect() {
     clearInterval(pollT); pollT = setInterval(() => { if (Date.now() - lastRx > 4000) send('?'); }, 2000);
     clearInterval(ageT); ageT = setInterval(age, 1000);
   } catch (e) {
-    if (e && e.name === 'NotFoundError' && step === '장비 선택') msg('');
-    else msg('연결하지 못했습니다 [' + step + ': ' + ((e && (e.name + ' ' + (e.message || ''))) || e) + ']. 다른 기기(PC, BLE Controller 앱)가 붙어 있지 않은지 확인하고 다시 누르세요.', true);
+    if (e && e.name === 'NotFoundError' && step === '장비 선택' && /cancel/i.test(e.message || '')) msg('');
+    else msg('연결하지 못했습니다 [' + step + ': ' + errText(e) + ']. 다른 기기(PC, BLE Controller 앱)가 붙어 있지 않은지 확인하고 다시 누르세요.', true);
     try { dev && dev.gatt.connected && dev.gatt.disconnect(); } catch (_) {}
     showConnected(false);
   } finally { $('btnConn').disabled = false; }
