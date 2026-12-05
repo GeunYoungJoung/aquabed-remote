@@ -78,6 +78,8 @@ button{border:0;font:inherit;color:#fff;cursor:pointer}
   <button class="connbtn" id="btnConn">장비 연결</button>
   <div class="msg" id="msg"></div>
   <button class="link hidden" id="btnDisc">연결 끊기</button>
+  <pre id="dbg" class="hidden" style="font-size:11px;color:#8a97a6;white-space:pre-wrap;margin-top:8px;max-height:160px;overflow:auto"></pre>
+  <div style="font-size:11px;color:#3a4756;text-align:center;margin-top:6px">v4</div>
 </div>
 
 <script>
@@ -151,20 +153,59 @@ function onLine(line) {
   }
 }
 
+// 받은 값을 글자로 (브라우저마다 DataView / ArrayBuffer 형태가 달라서 모두 처리)
+function toText(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  if (v instanceof ArrayBuffer) return dec.decode(new Uint8Array(v));
+  if (v.buffer) return dec.decode(new Uint8Array(v.buffer, v.byteOffset || 0, v.byteLength));
+  return '';
+}
+let lastEvt = null, flushT = null;
 function onNotify(e) {
-  buf += dec.decode(e.target.value.buffer.slice(e.target.value.byteOffset, e.target.value.byteOffset + e.target.value.byteLength));
+  if (e && e === lastEvt) return;          // 같은 알림이 두 경로로 와도 한 번만
+  lastEvt = e;
+  const t = toText((e && e.target && e.target.value) || (this && this.value) || (e && e.value));
+  dbg('수신 ' + JSON.stringify(t));
+  if (!t) return;
+  buf += t;
   let i; while ((i = buf.search(/[\r\n]/)) >= 0) { onLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
   if (buf.length > 512) buf = '';
+  // 줄바꿈 없이 온 경우 잠시 뒤 그대로 처리
+  clearTimeout(flushT); if (buf) flushT = setTimeout(() => { if (buf) { onLine(buf); buf = ''; } }, 300);
+}
+async function listen(ch) {
+  ch.addEventListener('characteristicvaluechanged', onNotify);
+  try { ch.oncharacteristicvaluechanged = onNotify; } catch (_) {}
+  await ch.startNotifications();
+}
+// 화면 아래 진단 줄: 주소 끝에 ?debug=1
+const DEBUG = /[?&]debug=1/.test(location.search);
+function dbg(t) {
+  if (!DEBUG) return;
+  const el = $('dbg'); el.classList.remove('hidden');
+  el.textContent = (new Date().toLocaleTimeString() + ' ' + t + '\n' + el.textContent).slice(0, 1500);
 }
 
-async function send(cmd) {
+// 쓰기는 한 번에 하나씩 (겹치면 iOS가 거절함)
+let wq = Promise.resolve();
+function send(cmd) {
+  wq = wq.then(() => sendNow(cmd), () => sendNow(cmd));
+  return wq;
+}
+async function sendNow(cmd) {
   if (!rx) return;
   const data = enc.encode(cmd + '\n');
-  try {
-    if (rxNoResp && rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(data);
-    else if (rx.writeValueWithResponse) await rx.writeValueWithResponse(data);
-    else await rx.writeValue(data);
-  } catch (e) { msg('보내지 못했습니다. 다시 눌러 주세요.', true); }
+  for (let i = 0; i < 2; i++) {
+    try {
+      if (rxNoResp && rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(data);
+      else if (rx.writeValueWithResponse) await rx.writeValueWithResponse(data);
+      else await rx.writeValue(data);
+      dbg('보냄 ' + cmd);
+      return;
+    } catch (e) { dbg('보내기 실패 ' + cmd + ' ' + errText(e)); await new Promise(r => setTimeout(r, 300)); }
+  }
+  if (cmd !== '?') msg('보내지 못했습니다. 다시 눌러 주세요.', true);
 }
 
 // 브라우저마다 지원하는 조건이 달라서(Bluefy 등) 단순한 조건부터 차례로 시도
@@ -209,19 +250,23 @@ async function connect() {
     }
     if (!gatt) throw lastErr;
     step = '서비스 찾기';
-    let tx;
+    let tx, hm = null;
     try {
       const svc = await gatt.getPrimaryService(NUS);
       rx = await svc.getCharacteristic(NUS_RX); tx = await svc.getCharacteristic(NUS_TX);
+      try { hm = await (await gatt.getPrimaryService(HM)).getCharacteristic(HM_CH); } catch (_) {}
     } catch (e1) {
       const svc = await gatt.getPrimaryService(HM);
       rx = tx = await svc.getCharacteristic(HM_CH);
     }
     rxNoResp = !!(rx.properties && rx.properties.writeWithoutResponse && !rx.properties.write);
+    dbg('서비스 ' + (tx === rx ? 'HM-10' : 'NUS') + (hm ? ' + HM-10' : ''));
     step = '알림 켜기';
-    tx.addEventListener('characteristicvaluechanged', onNotify);
-    await tx.startNotifications();
+    await listen(tx);
+    if (hm && hm !== tx) { try { await listen(hm); } catch (e) { dbg('HM-10 알림 실패 ' + errText(e)); } }
     showConnected(true); msg('');
+    // 아직 상태를 못 받았을 때도 버튼은 쓸 수 있게 (가능 여부는 장비가 판단)
+    $('btnStart').disabled = $('btnStop').disabled = false;
     await send('?');
     clearInterval(pollT); pollT = setInterval(() => { if (Date.now() - lastRx > 4000) send('?'); }, 2000);
     clearInterval(ageT); ageT = setInterval(age, 1000);
